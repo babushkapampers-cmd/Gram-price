@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1557c0">
+<title>Gram — курс и график</title>
+<link rel="manifest" href="manifest.json">
+<style>
+:root{font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#17233b;background:#f1f5ff}
+*{box-sizing:border-box}body{margin:0;min-height:100vh}
+header{background:linear-gradient(135deg,#174db0,#3885ef);color:#fff;padding:32px 22px 42px;border-radius:0 0 30px 30px}
+header h1{font-size:clamp(30px,7vw,42px);margin:0 0 7px}header p{margin:0;color:#e5efff}
+main{max-width:720px;margin:-20px auto 28px;padding:0 15px}
+.card{background:#fff;border:1px solid #e0e7f2;border-radius:22px;padding:20px;margin:15px 0;box-shadow:0 8px 26px #1a39700c}
+.row{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.muted{color:#748097}.pill{font-size:13px;font-weight:700;color:#315b9e;background:#edf4ff;padding:7px 10px;border-radius:10px}
+.price{font-size:clamp(39px,10vw,58px);font-weight:760;letter-spacing:-2px;margin:9px 0 2px;overflow-wrap:anywhere}
+.subprice{font-size:18px;color:#748097}
+.change{font-weight:700;font-size:17px;margin:14px 0 0}
+.up{color:#11834b}.down{color:#c23d46}
+button{border:0;border-radius:13px;padding:12px 16px;font-size:15px;font-weight:650;background:#205bc5;color:#fff}
+button:disabled{opacity:.55}
+.periods{display:flex;gap:7px;flex-wrap:wrap;margin:15px 0}
+.periods button{background:#edf3ff;color:#194b9b;padding:9px 13px}
+.periods button.active{background:#205bc5;color:#fff}
+canvas{display:block;width:100%;height:220px}
+.stats{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:12px}
+.stat{background:#f6f8fc;padding:13px;border-radius:14px;min-width:0}
+.stat strong{display:block;font-size:18px;margin-top:5px;overflow-wrap:anywhere}
+#status{font-size:13px;line-height:1.45;margin-top:12px}
+.note{font-size:13px;line-height:1.5}
+footer{text-align:center;padding:0 16px 25px;color:#7a8497;font-size:12px}
+@media(max-width:390px){.card{padding:16px}.stats{gap:7px}.stat{padding:10px}canvas{height:185px}}
+</style>
+</head>
+<body>
+<header><h1>🪙 Gram</h1><p>Курс и динамика цены бывшего Toncoin (TON)</p></header>
+<main>
+<section class="card">
+ <div class="row"><span class="muted">Текущая цена</span><span class="pill">GRAM · The Open Network</span></div>
+ <div class="price" id="usd">Загрузка…</div>
+ <div class="subprice" id="eur">Загружаем цену в евро…</div>
+ <div class="change" id="change">Изменение за 24 часа: —</div>
+ <div class="row" style="margin-top:19px"><button id="refresh">Обновить сейчас</button><span class="muted" id="updated">—</span></div>
+ <div id="status" class="muted" role="status">Подключаемся к CoinGecko…</div>
+</section>
+<section class="card">
+ <div class="row"><h2 style="margin:0">График цены</h2><span class="muted" id="chartLabel">За 24 часа · USD</span></div>
+ <div class="periods">
+  <button class="active" data-days="1">24 ч</button>
+  <button data-days="7">7 дней</button>
+  <button data-days="30">30 дней</button>
+ </div>
+ <canvas id="chart" aria-label="График изменения цены Gram"></canvas>
+ <div class="stats">
+  <div class="stat"><span class="muted">Максимум на графике</span><strong id="high">—</strong></div>
+  <div class="stat"><span class="muted">Минимум на графике</span><strong id="low">—</strong></div>
+  <div class="stat"><span class="muted">Изменение за 24 ч.</span><strong id="change24">—</strong></div>
+  <div class="stat"><span class="muted">Обновлено</span><strong id="stamp" style="font-size:15px">—</strong></div>
+ </div>
+</section>
+<section class="card note">
+ <strong>Источник и точность</strong>
+ <p class="muted">Котировки и история берутся из CoinGecko. Цена автоматически обновляется примерно раз в 30 секунд; исторический график обновляется при выборе периода и периодически в фоне. Это не биржевой тикер: возможна задержка, а цена на отдельных площадках может отличаться.</p>
+ <p class="muted">Источник: <a href="https://www.coingecko.com/en/coins/the-open-network" target="_blank" rel="noopener">CoinGecko — Gram (prev. Toncoin)</a>. Данные предназначены для просмотра.</p>
+</section>
+</main>
+<footer>Курс справочный. Не является финансовой рекомендацией. Powered by CoinGecko.</footer>
+<script>
+const BASE="https://api.coingecko.com/api/v3";
+const $=id=>document.getElementById(id);
+const usdFmt=new Intl.NumberFormat("ru-RU",{style:"currency",currency:"USD",maximumFractionDigits:6});
+const eurFmt=new Intl.NumberFormat("ru-RU",{style:"currency",currency:"EUR",maximumFractionDigits:6});
+let selectedDays=1, chartBusy=false, priceBusy=false, chartData=[];
+function setStatus(s){$("status").textContent=s}
+function formatTime(t){return new Date(t).toLocaleTimeString("ru-RU",{hour:"2-digit",minute:"2-digit",second:"2-digit"})}
+async function loadPrice(){
+ if(priceBusy)return; priceBusy=true; $("refresh").disabled=true;
+ try{
+  const url=BASE+"/simple/price?ids=the-open-network&vs_currencies=usd%2Ceur&include_24hr_change=true";
+  const r=await fetch(url,{cache:"no-store"}); if(!r.ok)throw Error("HTTP "+r.status);
+  const j=await r.json(), c=j["the-open-network"]; if(!c||typeof c.usd!=="number")throw Error("В ответе нет цены Gram");
+  $("usd").textContent=usdFmt.format(c.usd); $("eur").textContent=eurFmt.format(c.eur);
+  const pct=c.usd_24h_change;
+  if(typeof pct==="number"){
+   const el=$("change"), st=$("change24"), cls=pct>=0?"up":"down", sign=pct>0?"+":"";
+   el.textContent="За 24 часа: "+sign+pct.toFixed(2)+"%"; el.className="change "+cls;
+   st.textContent=sign+pct.toFixed(2)+"%"; st.className=cls;
+  }
+  $("updated").textContent="Цена: "+formatTime(Date.now()); $("stamp").textContent=formatTime(Date.now());
+  setStatus("Котировка обновлена. Автообновление примерно каждые 30 секунд.");
+ }catch(e){setStatus("Не удалось обновить цену: "+e.message+". Проверь интернет или попробуй позже.");}
+ finally{priceBusy=false;$("refresh").disabled=false;}
+}
+function drawChart(points){
+ const canvas=$("chart"), rect=canvas.getBoundingClientRect(), dpr=window.devicePixelRatio||1;
+ const w=Math.max(280,rect.width), h=220;
+ canvas.width=w*dpr;canvas.height=h*dpr;
+ const ctx=canvas.getContext("2d");ctx.scale(dpr,dpr);ctx.clearRect(0,0,w,h);
+ if(!points||points.length<2){ctx.fillStyle="#748097";ctx.font="14px system-ui";ctx.fillText("Нет данных графика",12,35);return;}
+ const vals=points.map(p=>p[1]), min=Math.min(...vals), max=Math.max(...vals), span=max-min||Math.max(max*.01,1e-8);
+ const pad={l:9,r:9,t:16,b:20}, cw=w-pad.l-pad.r,ch=h-pad.t-pad.b;
+ ctx.strokeStyle="#e8edf5";ctx.lineWidth=1;
+ for(let i=0;i<4;i++){let y=pad.t+i*ch/3;ctx.beginPath();ctx.moveTo(pad.l,y);ctx.lineTo(w-pad.r,y);ctx.stroke();}
+ const xy=points.map((p,i)=>[pad.l+i*cw/(points.length-1),pad.t+(max-p[1])/span*ch]);
+ ctx.beginPath();xy.forEach((p,i)=>i?ctx.lineTo(p[0],p[1]):ctx.moveTo(p[0],p[1]));
+ ctx.lineWidth=2.7;ctx.strokeStyle="#2465d1";ctx.lineJoin="round";ctx.lineCap="round";ctx.stroke();
+ const last=xy[xy.length-1];ctx.fillStyle="#2465d1";ctx.beginPath();ctx.arc(last[0],last[1],4,0,Math.PI*2);ctx.fill();
+ ctx.fillStyle="#748097";ctx.font="11px system-ui";ctx.fillText(usdFmt.format(max),pad.l,11);ctx.fillText(usdFmt.format(min),pad.l,h-3);
+ $("high").textContent=usdFmt.format(max);$("low").textContent=usdFmt.format(min);
+}
+async function loadChart(){
+ if(chartBusy)return;chartBusy=true;
+ try{
+  const r=await fetch(BASE+"/coins/the-open-network/market_chart?vs_currency=usd&days="+selectedDays,{cache:"no-store"});
+  if(!r.ok)throw Error("HTTP "+r.status);
+  const j=await r.json();if(!Array.isArray(j.prices)||j.prices.length<2)throw Error("История пока недоступна");
+  chartData=j.prices;drawChart(chartData);
+  $("chartLabel").textContent=(selectedDays===1?"За 24 часа":selectedDays+" дней")+" · USD";
+ }catch(e){drawChart([]);setStatus("График временно недоступен: "+e.message+". Котировка может обновляться отдельно.");}
+ finally{chartBusy=false;}
+}
+$("refresh").addEventListener("click",loadPrice);
+document.querySelectorAll("[data-days]").forEach(b=>b.addEventListener("click",()=>{
+ document.querySelectorAll("[data-days]").forEach(x=>x.classList.remove("active"));
+ b.classList.add("active");selectedDays=Number(b.dataset.days);loadChart();
+}));
+window.addEventListener("resize",()=>{if(chartData.length)drawChart(chartData)});
+loadPrice();loadChart();
+setInterval(loadPrice,30000);
+setInterval(()=>{if(!document.hidden)loadChart()},300000);
+if("serviceWorker"in navigator)addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
+</script>
+</body></html>
